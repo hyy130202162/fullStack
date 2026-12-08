@@ -11,11 +11,14 @@ export default defineNuxtConfig({
   },
 
   // 开发环境：把 /api 代理到后端（例如 FastAPI），替代手写全 URL
-  devServer: {
-    proxy: {
-      '/api': {
-        target: process.env.NUXT_PROXY_TARGET || 'http://localhost:8000',
-        changeOrigin: true
+  // 注意：Nuxt3 早期版本的 devServer.proxy 在新版已失效，vite 项目统一走 vite.server.proxy
+  vite: {
+    server: {
+      proxy: {
+        '/api': {
+          target: process.env.NUXT_PROXY_TARGET || 'http://localhost:8000',
+          changeOrigin: true
+        }
       }
     }
   }

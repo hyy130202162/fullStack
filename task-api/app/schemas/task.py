@@ -34,3 +34,10 @@ class TaskOut(BaseModel):
     due_at: datetime | None
     created_at: datetime
     tags: list[str] = Field(default_factory=list)
+
+
+class TaskPage(BaseModel):
+    """游标分页出参：next_cursor 为空表示没有下一页。"""
+
+    items: list[TaskOut]
+    next_cursor: str | None = None

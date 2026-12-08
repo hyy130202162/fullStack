@@ -1,11 +1,13 @@
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.database import get_db
 from app.models.tag import Tag
 from app.models.task import Task
-from app.schemas.task import TaskCreate, TaskOut, TaskUpdate
+from app.schemas.task import TaskCreate, TaskOut, TaskPage, TaskUpdate
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
@@ -62,6 +64,44 @@ def create_task(payload: TaskCreate, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(task)
     return _to_out(task)
+
+
+@router.get("/cursor", response_model=TaskPage)
+def list_tasks_cursor(
+    db: Session = Depends(get_db),
+    limit: int = Query(default=20, ge=1, le=100),
+    cursor: str | None = Query(default=None, description="上一页返回的 next_cursor"),
+):
+    """游标分页（keyset）：WHERE (created_at, id) < (?, ?)。
+
+    比 LIMIT/OFFSET 深分页快的原因：直接按索引范围扫描，
+    不用先排出前面 N 行再丢弃，耗时与页码深浅无关（第 2 周实验结论）。
+    id 作为唯一 tiebreaker，防止 created_at 相同的两行被跳过/重复。
+    """
+    stmt = (
+        select(Task)
+        .where(Task.deleted_at.is_(None))
+        .options(selectinload(Task.tags))
+        .order_by(Task.created_at.desc(), Task.id.desc())
+        .limit(limit + 1)  # 多取 1 条判断是否还有下一页
+    )
+    if cursor:
+        # cursor 格式: "<ISO 时间>|<id>"，由本接口的 next_cursor 生成
+        try:
+            ts_str, id_str = cursor.rsplit("|", 1)
+            cursor_dt = datetime.fromisoformat(ts_str)
+            cursor_id = int(id_str)
+        except (ValueError, TypeError):
+            raise HTTPException(status_code=422, detail="cursor 格式错误")
+        # 列顺序必须与 order_by / 索引 (created_at, id) 一致
+        stmt = stmt.where(tuple_(Task.created_at, Task.id) < (cursor_dt, cursor_id))
+
+    rows = list(db.scalars(stmt).all())
+    has_more = len(rows) > limit
+    page = rows[:limit]
+    last = page[-1] if has_more and page else None
+    next_cursor = f"{last.created_at.isoformat()}|{last.id}" if last else None
+    return TaskPage(items=[_to_out(t) for t in page], next_cursor=next_cursor)
 
 
 @router.get("/{task_id}", response_model=TaskOut)
